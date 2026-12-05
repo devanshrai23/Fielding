@@ -71,7 +71,7 @@ accuracy (71.12\% versus 71.11\% at round~100), reaches a higher best accuracy
 the baseline. On FMoW, smoothing reduces gate approvals from 52 to 13 out of
 249 checks, filtering transient accuracy fluctuations. The implementation is
 backed by targeted regression tests and released with reproducible experiment
-tooling.
+tooling at \url{https://github.com/devanshrai23/Fielding}.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -123,7 +123,8 @@ contributions are:
   \item \textbf{Implementation and evidence.} An integration into the FedScale
   runtime~\cite{lai2022fedscale} with regression tests, an Auxo-based
   adapter~\cite{liu2023auxo}, and an evaluation on Cityscapes and FMoW
-  (Sections~\ref{sec:impl}--\ref{sec:results}).
+  (Sections~\ref{sec:impl}--\ref{sec:results}). The code is publicly
+  available at \url{https://github.com/devanshrai23/Fielding}.
 \end{itemize}
 
 %=====================================================================
@@ -415,7 +416,9 @@ initial cohort discovery is not blocked.
 The system is implemented in Python with PyTorch, NumPy, SciPy and
 scikit-learn on the FedScale runtime~\cite{lai2022fedscale}.
 Table~\ref{tab:modules} lists the modified modules and Table~\ref{tab:params}
-the gate parameters.
+the gate parameters. The source code, experiment configurations, regression
+tests and sweep tooling are available at
+\url{https://github.com/devanshrai23/Fielding}.
 
 \begin{table}[t]
 \centering

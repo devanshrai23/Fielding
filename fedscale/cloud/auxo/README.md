@@ -19,7 +19,7 @@ Run jobs sequentially if they share the GPU. Do not reuse FIELDING checkpoints.
 ## Run from repository root in the Linux FedScale environment
 
     python -c "import torch, sklearn, numpy; print(torch.cuda.is_available())"
-    python test_auxo_adapter.py
+    PYTHONPATH=. python tests/test_auxo_adapter.py
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_baseline.yml
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_impact.yml
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_smoothing.yml
