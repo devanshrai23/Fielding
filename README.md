@@ -1,3 +1,74 @@
+# Performance-Aware Adaptation Gating for FIELDING
+
+Repository: https://github.com/devanshrai23/Fielding
+
+This repository extends [FIELDING](https://github.com/SophiaLi06/FIELDING)
+(clustered federated learning under data drift, AISTATS 2026) with a
+performance-aware adaptation gate. A drift-triggered adaptation (client
+migration or selective global re-clustering) runs only when the drifted
+clients' evaluation accuracy has actually declined.
+
+The paper describing this work is in [`paper/`](paper/) (`paper/main.pdf`).
+
+## What this project adds
+
+| Component | Where | What it does |
+| --- | --- | --- |
+| Model-impact gate | `fedscale/cloud/client_manager.py` (`_check_model_impact`) | Adapt only if the mean rectified accuracy drop of drifted clients is at least `model_impact_threshold` (default 0.05) |
+| Adjacent-window smoothing | same function | Compare the means of the last `W` and previous `W` evaluations (`model_impact_smoothing_window`, default 3) |
+| Deferred-drift lifecycle | `client_manager.py` | Rejected drift stays pending and is re-checked on fresh evaluations; repeated calls reuse the cached decision |
+| Client validation | `client_manager.py` (`_prepare_active_distributions`), `client_clustering.py` | Removes zero-sample clients; rejects malformed label counts instead of hiding them |
+| Evaluation history | `fedscale/cloud/aggregation/aggregator.py` | Records per-client accuracy of the assigned model by round |
+| Auxo adapter | `fedscale/cloud/auxo/` | Upstream Auxo reward-table clustering wired to the same gate |
+| Strict flags, seed | `fedscale/cloud/config_parser.py`, `aggregator.py` | `False` in YAML disables a gate; `sample_seed` reaches the client sampler |
+
+Enable the gate in a job config:
+
+```yaml
+- model_impact_aware_reclustering: True
+- model_impact_threshold: 0.05
+- model_impact_smoothing: True
+- model_impact_smoothing_window: 3
+```
+
+### Experiment configs
+
+| Config | Purpose |
+| --- | --- |
+| `benchmark/configs/cityscape/cityscape.yml` | Cityscapes, ungated baseline |
+| `benchmark/configs/cityscape/cityscape_smoothing.yml` | Cityscapes, impact gate + smoothing |
+| `benchmark/configs/fmow/fmow_proposed_200.yml` | FMoW 200 rounds, impact gate + smoothing |
+| `benchmark/configs/fmow/fmow_proposed_smoke.yml` | FMoW smoke test, raw impact gate |
+| `benchmark/configs/auxo/fmow_{baseline,impact,smoothing}.yml` | Auxo adapter variants |
+
+Start one with `bash fedscale.sh driver start <config>`.
+
+### Parameter sweep
+
+```bash
+bash scripts/run_cityscape_sweep.sh
+```
+
+This generates and runs Cityscapes configs for thresholds {0.02, 0.05, 0.10},
+windows {2, 3, 5} and seeds {233, 1, 2}, then writes
+`benchmark/cityscape_sweep/sweep_summary.md` from the real logs
+(`scripts/generate_cityscape_sweep.py`, `scripts/summarize_sweep.py`).
+`scripts/generate_fmow_configs.py` creates matched FMoW ablation configs.
+
+### Tests
+
+```bash
+bash tests/run_all.sh
+```
+
+Runs the gate, active-client, Auxo-adapter and sweep-tooling regression suites
+(21 tests). They need numpy, scipy, scikit-learn and PyYAML, but no GPU.
+Design notes on the gate are in [`GATING_VALIDATION.md`](GATING_VALIDATION.md).
+
+---
+
+## Original FIELDING README
+
 This anonymous code repository as also available [online](https://anonymous.4open.science/r/AISTATS-A7B9) 
 
 This system prototype is developed atop FedScale ([fedscale.ai](https://fedscale.ai/)), which provides high-level APIs to implement FL algorithms, deploy and evaluate them at scale across diverse hardware and software backends. 

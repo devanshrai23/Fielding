@@ -33,7 +33,7 @@ operations, migrations, communication, elapsed time, evaluation cost, tail-clien
 accuracy, and recovery delay. Existing 38-to-62 percent claims are unverified;
 no new benchmark results are asserted by this patch.
 
-Run: python test_gate_regressions.py
+Run: bash tests/run_all.sh
 The regression suite extracts the actual gate via AST, avoiding the GPU/runtime
 imports. Full distributed integration and dataset benchmarks require the
 FedScale/PyTorch environment and datasets.

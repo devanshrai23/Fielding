@@ -45,3 +45,14 @@ fedscale/*.ckpt
 fedscale/cloud/aggregation/cache
 workspace/figures/*
 benchmark/logs/
+
+# Paper figures are tracked despite the *.png rule above
+!paper/figures/*.png
+# LaTeX build files
+paper/*.aux
+paper/*.out
+paper/*.synctex.gz
+# Sweep outputs and generated sweep configs
+benchmark/cityscape_sweep/
+benchmark/configs/cityscape/sweep/
+__pycache__/
