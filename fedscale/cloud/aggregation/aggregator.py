@@ -336,7 +336,7 @@ class Aggregator(job_api_pb2_grpc.JobServiceServicer):
         """
 
         # sample_mode: random or oort
-        client_manager = ClientManager(args.sample_mode, args=args)
+        client_manager = ClientManager(args.sample_mode, args=args, sample_seed=args.sample_seed)
 
         return client_manager
 
