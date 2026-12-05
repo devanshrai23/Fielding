@@ -415,7 +415,7 @@ initial cohort discovery is not blocked.
 
 The system is implemented in Python with PyTorch, NumPy, SciPy and
 scikit-learn on the FedScale runtime~\cite{lai2022fedscale}.
-Table~\ref{tab:modules} lists the modified modules and Table~\ref{tab:params}
+Table~\ref{tab:modules} lists the modules we modified or added and Table~\ref{tab:params}
 the gate parameters. The source code, experiment configurations, regression
 tests and sweep tooling are available at
 \url{https://github.com/devanshrai23/Fielding}.
@@ -432,7 +432,6 @@ tests and sweep tooling are available at
 \texttt{client\_\allowbreak manager.py} & Membership, pending drift, gate decision, distribution validation \\
 \texttt{client\_\allowbreak clustering.py} & Distribution clustering; explicit failure on invalid input \\
 \texttt{aggregator.py} & Scheduling, aggregation, per-round evaluation histories, telemetry \\
-\texttt{torch\_client.py} & Local training and evaluation \\
 \texttt{auxo/} & Auxo reward-table adapter and update capture \\
 \texttt{config\_parser.py} & Gate options with strict boolean parsing \\
 \bottomrule
