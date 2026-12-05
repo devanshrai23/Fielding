@@ -10,7 +10,7 @@ import yaml
 
 def generate(rounds=200, environment="fedscale_open", output_dir=None):
     root = Path(__file__).resolve().parents[1]
-    template = root / "benchmark/configs/fmow/fmow_temporal_epsilon_200.yml"
+    template = root / "benchmark/configs/fmow/fmow_proposed_200.yml"
     base = yaml.safe_load(template.read_text(encoding="utf-8"))
     if not isinstance(base, dict) or not isinstance(base.get("job_conf"), list):
         raise ValueError("Template must contain a job_conf list")
@@ -19,20 +19,17 @@ def generate(rounds=200, environment="fedscale_open", output_dir=None):
         if not isinstance(entry, dict):
             raise ValueError("Each job_conf entry must be a mapping")
         common.update(entry)
-    flags = ("model_impact_aware_reclustering", "model_impact_smoothing",
-             "temporal_epsilon_reclustering")
+    flags = ("model_impact_aware_reclustering", "model_impact_smoothing")
     for flag in flags:
         common.pop(flag, None)
     common.update(rounds=rounds, num_participants=10, local_steps=10,
                   eval_interval=1, test_bsz=64, model_impact_threshold=0.05,
-                  model_impact_smoothing_window=3, temporal_epsilon_window=50,
-                  epsilon_percentile=95, persistence_window=5,
-                  max_impact_deferrals=10)
+                  model_impact_smoothing_window=3)
     destination = Path(output_dir) if output_dir else template.parent
     destination.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
     for variant, enabled in (("baseline", ()), ("impact", flags[:1]),
-                             ("smoothing", flags[:2]), ("temporal", flags)):
+                             ("smoothing", flags)):
         name = "fmow_{}_{}".format(variant, rounds)
         config = copy.deepcopy(base)
         config["worker_ips"] = ["localhost:[4,0]"]

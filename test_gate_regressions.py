@@ -14,7 +14,7 @@ class GateTests(unittest.TestCase):
     def manager(self, values, smoothing=False):
         m = SimpleNamespace(args=SimpleNamespace(model_impact_aware_reclustering=True,
             model_impact_smoothing=smoothing, model_impact_smoothing_window=3,
-            model_impact_threshold=.05, temporal_epsilon_reclustering=False),
+            model_impact_threshold=.05),
             data_drifted_clients={1:[1]}, client_metadata={1:SimpleNamespace(
                 evaluation_accuracies=list(enumerate(values)), top1_accuracies=[.9,.1])})
         m.getDriftedClients = lambda: {c for cs in m.data_drifted_clients.values() for c in cs}

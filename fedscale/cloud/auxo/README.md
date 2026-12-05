@@ -12,7 +12,7 @@ The adapter subclasses the runtime and imports its impact gate; it overrides
 label-based assignment with the vendored upstream Auxo reward-table policy.
 Provenance and Apache license are in vendor/.
 
-Configurations are benchmark/configs/auxo/fmow_{baseline,impact,smoothing,temporal}.yml.
+Configurations are benchmark/configs/auxo/fmow_{baseline,impact,smoothing}.yml.
 Each uses a unique job name, benchmark/auxo_fmow log directory, and port 7200.
 Run jobs sequentially if they share the GPU. Do not reuse FIELDING checkpoints.
 
@@ -23,7 +23,6 @@ Run jobs sequentially if they share the GPU. Do not reuse FIELDING checkpoints.
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_baseline.yml
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_impact.yml
     bash fedscale.sh driver start benchmark/configs/auxo/fmow_smoothing.yml
-    bash fedscale.sh driver start benchmark/configs/auxo/fmow_temporal.yml
 
 Run ONE start command at a time. Launcher output is auxo_fmow_MODE_logging.
 Use a separate final test set: the inherited gate currently consumes evaluation
@@ -39,14 +38,13 @@ client IDs. Index zero remains the upstream sentinel. New children inherit
 parent model weights. Invalid updates fail explicitly. Inactive clients are
 filtered using streaming availability metadata.
 
-Baseline omits all three flags. Impact uses evaluation accuracy; smoothing
-compares adjacent windows; temporal adds the existing label-state novelty filter.
+Baseline omits both gate flags. Impact uses evaluation accuracy; smoothing
+compares adjacent windows.
 The first cohort split bypasses gates to permit initial discovery. Thereafter
 candidate table/membership updates are committed only when the gate permits.
 Rejected updates are retained for reconsideration, while reward-table state is
 unchanged. This gates the entire candidate update, including reward learning;
 it does not save the computation already spent constructing the candidate.
-The temporal option does not independently detect feature or concept drift.
 
 ## Differences requiring disclosure in comparisons
 

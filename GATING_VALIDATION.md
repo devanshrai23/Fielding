@@ -2,7 +2,8 @@
 
 FIELDING (attached AISTATS 2026 paper) already combines individual migration
 with selective global reclustering. This extension adds a group-level
-performance gate with optional two-window smoothing and temporal novelty.
+performance gate with optional two-window smoothing. An earlier temporal
+novelty filter was removed: in recorded runs it never changed a decision.
 
 The gate uses assigned-cluster evaluation accuracy, timestamped by training
 round. Once clustered models exist, global-model evaluations are excluded.
@@ -18,17 +19,11 @@ percentage points. Group impact is the mean across clients with observations.
 
 Rejected drift remains pending. Fresh observations reconsider it. Repeated calls
 with identical measurement histories reuse the decision and do not advance
-counters. Temporal history advances only for clients with changed observation
-histories. Persistence uses training-round timestamps; delta history remains a
-window of observations, not consecutive rounds. D_X and D_C remain unimplemented
-zeros, and M duplicates label magnitude. Temporal filtering uses any-client
-significance. Ten consecutive fresh harmful group decisions bypass the temporal
-filter (max_impact_deferrals). This bound applies to group decisions, not each
-individual client's waiting time.
+counters.
 
-Both FMoW 200-round profiles now enable smoothing. For ablations use identical
-configurations and seeds, varying only the gating flags: baseline, raw impact,
-smoothed impact, and smoothed impact plus temporal. Run multiple seeds and save
+The FMoW 200-round profile enables smoothing. For ablations use identical
+configurations and seeds, varying only the gating flags: baseline, raw impact
+and smoothed impact. Run multiple seeds and save
 resolved configurations, source revision, per-round accuracy and timing.
 
 Gate approvals are not actual global reclustering events. The label-based path
