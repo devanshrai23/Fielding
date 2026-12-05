@@ -2,7 +2,7 @@
 
 Every variant shares the cityscape_smoothing.yml settings and differs only in
 model_impact_threshold, model_impact_smoothing_window and sample_seed. One
-baseline (no gate) is generated per seed. The temporal gate stays off.
+baseline (no gate) is generated per seed.
 
 Usage:
     python scripts/generate_cityscape_sweep.py
@@ -15,8 +15,7 @@ from pathlib import Path
 
 import yaml
 
-GATE_FLAGS = ("model_impact_aware_reclustering", "model_impact_smoothing",
-              "temporal_epsilon_reclustering")
+GATE_FLAGS = ("model_impact_aware_reclustering", "model_impact_smoothing")
 
 
 def tag(value):

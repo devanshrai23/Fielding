@@ -23,16 +23,9 @@ parser.add_argument('--wandb_token', type=str, default="",
                     help="API key for wandb as login credentials")
 
 parser.add_argument('--model_impact_aware_reclustering', type=str2bool, default=False, help='Whether to check model impact before reclustering')
-parser.add_argument('--max_impact_deferrals', type=int, default=10, help='Maximum fresh harmful evaluation decisions before bypassing temporal novelty')
 parser.add_argument('--model_impact_threshold', type=float, default=0.05, help='Threshold for model impact before reclustering')
 parser.add_argument('--model_impact_smoothing', type=str2bool, default=False, help='Whether to use smoothing for model impact')
 parser.add_argument('--model_impact_smoothing_window', type=int, default=3, help='Window size for model impact smoothing')
-
-parser.add_argument('--temporal_epsilon_reclustering', type=str2bool, default=False, help='Enable temporal epsilon check')
-parser.add_argument('--temporal_epsilon_window', type=int, default=50, help='Rolling history window size for epsilon')
-parser.add_argument('--persistence_window', type=int, default=5, help='Window for calculating drift persistence')
-parser.add_argument('--persistence_threshold', type=float, default=0.8, help='Threshold for drift persistence')
-parser.add_argument('--epsilon_percentile', type=int, default=95, help='Percentile for epsilon calculation')
 
 # The basic configuration of the cluster
 parser.add_argument('--ps_ip', type=str, default='127.0.0.1')

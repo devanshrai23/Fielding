@@ -41,8 +41,7 @@ class BoolFlagTests(unittest.TestCase):
 
     def test_project_flags_use_str2bool(self):
         text = (ROOT / "fedscale/cloud/config_parser.py").read_text()
-        for flag in ("model_impact_aware_reclustering", "model_impact_smoothing",
-                     "temporal_epsilon_reclustering"):
+        for flag in ("model_impact_aware_reclustering", "model_impact_smoothing"):
             self.assertIn("'--%s', type=str2bool" % flag, text)
 
 
@@ -92,7 +91,6 @@ class SweepToolingTests(unittest.TestCase):
         self.assertEqual(conf["model_impact_threshold"], 0.02)
         self.assertEqual(conf["model_impact_smoothing_window"], 3)
         self.assertEqual(conf["sample_seed"], 1)
-        self.assertNotIn("temporal_epsilon_reclustering", conf)
         self.assertNotIn("model_impact_aware_reclustering", base)
 
 

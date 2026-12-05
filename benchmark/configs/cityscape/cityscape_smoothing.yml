@@ -73,4 +73,3 @@ job_conf:
     - model_impact_threshold: 0.05
     - model_impact_smoothing: True
     - model_impact_smoothing_window: 3
-    - temporal_epsilon_reclustering: False
