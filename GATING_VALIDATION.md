@@ -1,6 +1,6 @@
 # Gating implementation and experiment protocol
 
-FIELDING (attached AISTATS 2026 paper) already combines individual migration
+FIELDING (Li et al., AISTATS 2026) already combines individual migration
 with selective global reclustering. This extension adds a group-level
 performance gate with optional two-window smoothing. An earlier temporal
 novelty filter was removed: in recorded runs it never changed a decision.
@@ -23,15 +23,17 @@ counters.
 
 The FMoW 200-round profile enables smoothing. For ablations use identical
 configurations and seeds, varying only the gating flags: baseline, raw impact
-and smoothed impact. Run multiple seeds and save
-resolved configurations, source revision, per-round accuracy and timing.
+and smoothed impact (scripts/generate_fmow_configs.py writes such a set). Run
+multiple seeds and save resolved configurations, source revision, per-round
+accuracy and timing. scripts/run_cityscape_sweep.sh does this for the
+threshold and window sweep on Cityscapes.
 
 Gate approvals are not actual global reclustering events. The label-based path
 logs ACTUAL_GLOBAL_RECLUSTER separately. Smoothing counters describe decisions
 on the observed trajectory, not causal baseline savings. Report actual global
 operations, migrations, communication, elapsed time, evaluation cost, tail-client
-accuracy, and recovery delay. Existing 38-to-62 percent claims are unverified;
-no new benchmark results are asserted by this patch.
+accuracy, and recovery delay. The reported results and their limitations are
+in paper/main.pdf.
 
 Run: bash tests/run_all.sh
 The regression suite extracts the actual gate via AST, avoiding the GPU/runtime
