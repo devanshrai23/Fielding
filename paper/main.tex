@@ -1,0 +1,712 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{multirow}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\usepackage[hidelinks]{hyperref}
+
+\definecolor{ieeeblue}{RGB}{0,82,147}
+\definecolor{softblue}{RGB}{231,241,251}
+\definecolor{softgreen}{RGB}{229,244,228}
+\definecolor{softorange}{RGB}{249,236,231}
+\definecolor{softgray}{RGB}{240,239,236}
+\definecolor{accentorange}{RGB}{214,106,46}
+
+\graphicspath{{figures/}}
+
+\begin{document}
+
+\title{Performance-Aware Adaptation Gating for\\Clustered Federated Learning under Data Drift}
+
+\author{
+\IEEEauthorblockN{Devansh Rai}
+\IEEEauthorblockA{\textit{Dept. of Information Technology}\\
+\textit{IIIT Allahabad}\\
+Prayagraj, India\\
+IIB2024006}
+\and
+\IEEEauthorblockN{Prince Raj}
+\IEEEauthorblockA{\textit{Dept. of Information Technology}\\
+\textit{IIIT Allahabad}\\
+Prayagraj, India\\
+IIT2024232}
+\and
+\IEEEauthorblockN{Rishit Balaji}
+\IEEEauthorblockA{\textit{Dept. of Information Technology}\\
+\textit{IIIT Allahabad}\\
+Prayagraj, India\\
+IIT2024242}
+}
+
+\maketitle
+
+\begin{abstract}
+Clustered federated learning (CFL) trains a specialized model for each group of
+clients with similar data, but streaming data drift continually invalidates
+earlier group assignments. FIELDING, a recent drift-aware CFL system, migrates
+drifted clients and selectively re-clusters whenever client label
+distributions change. A change in label distribution, however, does not always
+harm the model. We extend FIELDING with a performance-aware adaptation gate
+that admits an adaptation only when the drifted clients' evaluation accuracy
+has actually declined. The gate rectifies per-client accuracy drops, smooths
+them by comparing two adjacent windows of observations, and triggers adaptation
+when the group mean exceeds a five-percentage-point threshold. We complement
+the gate with a correct lifecycle for deferred drift, validation of client
+distributions before clustering, and strict configuration handling. On
+Cityscapes, the gated configuration matches the baseline's final macro
+accuracy (71.12\% versus 71.11\% at round~100), reaches a higher best accuracy
+(76.29\% versus 75.84\%), and records no client migrations against 1{,}519 for
+the baseline. On FMoW, smoothing reduces gate approvals from 52 to 13 out of
+249 checks, filtering transient accuracy fluctuations. The implementation is
+backed by targeted regression tests and released with reproducible experiment
+tooling.
+\end{abstract}
+
+\begin{IEEEkeywords}
+clustered federated learning, data drift, adaptation gating, model impact,
+rolling-window smoothing, FIELDING, FedScale
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+
+Federated learning (FL) trains a shared model across many clients while their
+raw data stay local~\cite{mcmahan2017}. When clients observe different
+environments, a single model represents the average population better than any
+particular subpopulation. Clustered federated learning (CFL) addresses this
+heterogeneity by grouping clients with related objectives and training one
+model per group~\cite{li2026fielding,duan2021flexcfl,liu2023auxo}.
+
+Real deployments add a second difficulty: client data are not stationary.
+Satellite image streams change with location and acquisition time, and urban
+scenes vary across cities and sequences. A group that was coherent earlier may
+become heterogeneous later. Re-organizing groups restores specialization, but
+it also costs coordinator work, perturbs the optimization trajectory and can
+cause a temporary accuracy dip~\cite{li2026fielding}. The central question is
+therefore \emph{when} intervention is justified.
+
+FIELDING~\cite{li2026fielding} answers this question with label-distribution
+information: drifted clients are moved to the nearest cluster, and a global
+re-clustering is triggered when intra-cluster heterogeneity exceeds an adaptive
+threshold. This policy reacts to every change in the label mix. Yet a shift
+toward classes that the model already recognizes well offers little benefit
+from re-organization, while a small shift may matter greatly to a poorly
+served client. Distribution change alone is an incomplete signal of
+\emph{harmful} drift.
+
+We therefore add a performance-aware decision layer to FIELDING. Our
+contributions are:
+\begin{itemize}
+  \item \textbf{Model-impact gate.} Adaptation proceeds only when the mean
+  rectified evaluation-accuracy drop of the drifted clients reaches a threshold
+  $\tau$ (Section~\ref{sec:impact}).
+  \item \textbf{Adjacent-window smoothing.} The impact estimate compares the
+  means of two adjacent windows of $W$ observations, so isolated noisy readings
+  neither trigger nor block adaptation (Section~\ref{sec:smoothing}).
+  \item \textbf{Robust drift lifecycle.} Rejected drift is retained and
+  reconsidered when fresh evaluations arrive, repeated calls reuse cached
+  decisions, and inactive or malformed client distributions are removed or
+  rejected before clustering (Section~\ref{sec:lifecycle}).
+  \item \textbf{Implementation and evidence.} An integration into the FedScale
+  runtime~\cite{lai2022fedscale} with regression tests, an Auxo-based
+  adapter~\cite{liu2023auxo}, and an evaluation on Cityscapes and FMoW
+  (Sections~\ref{sec:impl}--\ref{sec:results}).
+\end{itemize}
+
+%=====================================================================
+\section{Background and Related Work}
+%=====================================================================
+
+\textbf{Federated optimization.} FedAvg aggregates locally trained
+models~\cite{mcmahan2017}. FedProx adds a proximal term that limits local
+divergence from the broadcast model under statistical
+heterogeneity~\cite{li2020fedprox}; our experiments use FedProx.
+
+\textbf{FIELDING.} FIELDING~\cite{li2026fielding} represents each client by its
+label distribution and combines per-client migration with selective global
+re-clustering. After drift, each drifted client is assigned to its nearest
+cluster center; if two clients in one cluster are farther apart than a
+threshold $\Delta$, all clients are re-clustered. $\Delta$ adapts by
+multiplicative increase and additive decrease. FIELDING improves final accuracy
+by 2.4--6.9\% over prior CFL methods.
+
+\textbf{Auxo and FlexCFL.} Auxo~\cite{liu2023auxo} forms and refines cohorts
+from model-update similarity under resource constraints. FlexCFL~\cite{duan2021flexcfl}
+combines optimization-direction grouping with newcomer handling and client
+migration under distribution shift.
+
+\textbf{Research gap.} These systems decide \emph{whom} to move using a data or
+update representation. None conditions the decision on whether the drift has
+measurably degraded the model. Table~\ref{tab:related} positions our work.
+
+\begin{table}[t]
+\centering
+\caption{Comparison of Relevant Approaches}
+\label{tab:related}
+\footnotesize
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}p{2.25cm}p{2.0cm}p{3.5cm}@{}}
+\toprule
+\textbf{Approach} & \textbf{Main signal} & \textbf{Adaptation role} \\
+\midrule
+FedAvg~\cite{mcmahan2017}, FedProx~\cite{li2020fedprox} & Local updates & Shared-model training \\
+FIELDING~\cite{li2026fielding} & Label distributions & Migration + selective global re-clustering \\
+Auxo~\cite{liu2023auxo} & Update similarity & Cohort refinement and splitting \\
+FlexCFL~\cite{duan2021flexcfl} & Update direction & Grouping and migration \\
+\textbf{This work} & \textbf{Evaluation impact} & \textbf{Gate on existing adaptation} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+%=====================================================================
+\section{Method}
+%=====================================================================
+
+\subsection{System Overview}
+
+Fig.~\ref{fig:arch} shows the runtime. The coordinator maintains a global
+reference model (cluster~0), the specialized cluster models, client membership,
+label metadata and per-client evaluation histories. Executors train and
+evaluate the selected clients. When new samples arrive, the client manager
+updates label counts, reconciles membership and marks drifted clients as
+\emph{pending}. Before FIELDING's adaptation path runs, our gate decides
+whether it may proceed (Fig.~\ref{fig:flow}).
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw=ieeeblue!70, fill=softblue, rounded corners=2pt, align=center,
+              text width=2.95cm, minimum height=0.75cm, inner sep=2pt},
+  gbox/.style={box, fill=softgreen, draw=green!45!black},
+  ebox/.style={draw=black!45, fill=softgray, rounded corners=2pt, align=center,
+               text width=1.9cm, minimum height=0.6cm, inner sep=2pt},
+  arr/.style={-{Stealth[length=2mm]}, thick, draw=black!70},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+% coordinator, left column
+\node[box] (cm) {\textbf{Client manager}\\membership, label counts, pending drift};
+\node[gbox, below=0.55cm of cm] (gate) {\textbf{Adaptation gate (ours)}\\impact + smoothing};
+\node[box, below=0.55cm of gate] (fld) {\textbf{FIELDING adaptation}\\migration, selective re-clustering};
+% coordinator, right column
+\node[box, right=1.05cm of cm, text width=2.6cm] (agg) {\textbf{Aggregator}\\scheduling, FedProx aggregation};
+\node[box, right=1.05cm of gate, text width=2.6cm] (hist) {\textbf{Evaluation history}\\per-client accuracy by round};
+\begin{scope}[on background layer]
+\node[draw=ieeeblue, dashed, rounded corners=4pt, fit=(cm)(fld)(agg)(hist), inner sep=6pt,
+      label={[font=\footnotesize\bfseries, text=ieeeblue, anchor=south west]north west:Coordinator}] (coord) {};
+\end{scope}
+% executors
+\node[ebox, below=1.0cm of coord.south east, anchor=north east, xshift=-0.1cm] (e2) {Executor $k$\\local train / eval};
+\node[ebox, left=0.25cm of e2] (e1) {Executor 1\\local train / eval};
+\node[font=\footnotesize] at ($(e1)!0.5!(e2)$) {$\cdots$};
+\draw[arr] (cm) -- (gate);
+\draw[arr] (gate) -- node[lbl, right]{allow} (fld);
+\draw[arr] (agg) -- (hist);
+\draw[arr] (hist) -- node[lbl, above]{accuracy} (gate);
+\draw[arr] (gate.west) -- ++(-0.3,0) |- (cm.west);
+\node[lbl, rotate=90, anchor=south] at ($(gate.west)+(-0.3,0.65)$) {reject: keep pending};
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (e1.north) -- (e1.north |- coord.south);
+\draw[arr, {Stealth[length=2mm]}-{Stealth[length=2mm]}] (e2.north) -- (e2.north |- coord.south)
+  node[lbl, pos=0.5, right]{models / results};
+\end{tikzpicture}
+\caption{Runtime architecture. The adaptation gate sits between drift
+detection and FIELDING's existing adaptation path, and reads assigned-model
+evaluation accuracies recorded by the aggregator.}
+\label{fig:arch}
+\end{figure}
+
+\subsection{Model Impact}\label{sec:impact}
+
+Let $a_{i,j}$ be the $j$-th recorded evaluation accuracy of drifted client $i$
+on its assigned specialized model, as a fraction. The index $j$ counts
+available observations, which need not be consecutive rounds. The raw impact
+clips improvements to zero so that one client's improvement cannot cancel
+another client's decline:
+\begin{equation}
+I_{i}^{\text{raw}} = \max\left(0,\; a_{i,j-1} - a_{i,j}\right).
+\label{eq:raw}
+\end{equation}
+Using evaluation rather than training accuracy keeps the signal tied to
+generalization rather than fit to local training data. Once specialized models
+exist, only measurements from the client's assigned model enter the history,
+and repeated observations for the same round are deduplicated.
+
+\subsection{Adjacent-Window Smoothing}\label{sec:smoothing}
+
+Evaluation accuracy fluctuates between rounds. With smoothing enabled and at
+least $2W$ observations available, the impact compares the mean of the
+previous window with the mean of the most recent window:
+\begin{equation}
+I_{i}^{\text{sm}} = \max\Bigl(0,\;
+\tfrac{1}{W}\!\!\sum_{k=j-2W+1}^{j-W}\!\! a_{i,k} \;-\;
+\tfrac{1}{W}\!\!\sum_{k=j-W+1}^{j}\!\! a_{i,k}\Bigr).
+\label{eq:smooth}
+\end{equation}
+Clients with fewer than $2W$ but at least two observations use
+$I_i^{\text{raw}}$. The group impact and the gate decision are
+\begin{equation}
+I_{\text{group}} = \frac{1}{|H|}\sum_{i \in H} I_i^{\text{eff}},
+\qquad
+G = \bigl[\, I_{\text{group}} \ge \tau \,\bigr],
+\label{eq:gate}
+\end{equation}
+where $H$ is the set of drifted clients with a usable estimate and
+$I_i^{\text{eff}}$ is the smoothed impact when available and the raw impact
+otherwise. We use $\tau = 0.05$ (five absolute percentage points) and $W = 3$.
+If $H$ is empty, the gate preserves FIELDING's original behaviour.
+
+Fig.~\ref{fig:example} illustrates the effect on the sequence
+$(0.80, 0.81, 0.79, 0.73, 0.74, 0.73)$. The last single-step drop is only
+0.01 and would be skipped by~\eqref{eq:raw}, but the window means fall from
+0.800 to 0.733, a smoothed drop of 0.067 that exceeds $\tau$. Conversely, a
+single sharp dip at the end of an otherwise stable sequence is damped by the
+window average.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=\columnwidth, height=4.4cm,
+  xlabel={Observation index $j$}, ylabel={Accuracy},
+  xmin=0.5, xmax=6.5, ymin=0.70, ymax=0.83,
+  xtick={1,...,6}, ytick={0.70,0.73,0.76,0.79,0.82},
+  yticklabel style={/pgf/number format/fixed,/pgf/number format/precision=2},
+  grid=major, grid style={black!10},
+  tick label style={font=\scriptsize}, label style={font=\footnotesize},
+  legend style={font=\scriptsize, at={(0.02,0.03)}, anchor=south west, draw=black!30},
+]
+\fill[softblue] (axis cs:0.6,0.70) rectangle (axis cs:3.4,0.83);
+\fill[softorange] (axis cs:3.6,0.70) rectangle (axis cs:6.4,0.83);
+\node[font=\scriptsize, text=ieeeblue] at (axis cs:2,0.823) {previous window};
+\node[font=\scriptsize, text=accentorange] at (axis cs:5,0.823) {recent window};
+\addplot[thick, mark=*, mark size=1.6pt, color=black!75] coordinates
+  {(1,0.80) (2,0.81) (3,0.79) (4,0.73) (5,0.74) (6,0.73)};
+\addlegendentry{evaluation accuracy}
+\addplot[very thick, dashed, color=ieeeblue, domain=0.6:3.4] {0.80};
+\addlegendentry{window mean}
+\addplot[very thick, dashed, color=accentorange, domain=3.6:6.4, forget plot] {0.7333};
+\draw[{Stealth[length=1.6mm]}-{Stealth[length=1.6mm]}, thick] (axis cs:3.5,0.80) -- (axis cs:3.5,0.7333)
+  node[midway, right, font=\scriptsize, fill=white, inner sep=1pt] {0.067};
+\end{axis}
+\end{tikzpicture}
+\caption{Worked example of adjacent-window smoothing ($W=3$). The latest
+single-step drop is 0.01, below $\tau=0.05$, while the smoothed drop of 0.067
+exposes the sustained decline.}
+\label{fig:example}
+\end{figure}
+
+\subsection{Deferred Drift Lifecycle and Client Validation}\label{sec:lifecycle}
+
+\textbf{Reconsideration.} A distribution update is consumed before the gate
+runs. If a rejection also cleared the pending list, an unchanged distribution
+would never re-create the event and a later accuracy decline would be missed.
+Our client manager therefore keeps rejected clients pending, together with
+their current cluster, and re-evaluates them when a fresh evaluation arrives.
+
+\textbf{Decision caching.} The decision is keyed by the drifted-client set and
+their evaluation histories. Calls with an identical signature reuse the
+previous decision without advancing counters, which prevents repeated
+orchestration calls from inflating statistics.
+
+\textbf{Active-client validation.} Before clustering state is changed, each
+client's label-count vector must be non-empty, one-dimensional, finite,
+non-negative and of consistent width. Zero-sample clients are removed from all
+memberships and from pending drift; malformed vectors raise an error and
+failures propagate instead of being masked. Replacing a zero denominator by
+$\max(1,\text{total})$ would silently produce an all-zero ``distribution'', so
+it is deliberately avoided. Structural repair of empty clusters bypasses the
+gate, because a model without clients cannot continue training.
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize, node distance=0.42cm,
+  stepb/.style={draw=ieeeblue!70, fill=softblue, rounded corners=2pt, align=center,
+               minimum width=3.6cm, minimum height=0.6cm, inner sep=2pt},
+  dec/.style={draw=accentorange, fill=softorange, diamond, aspect=2.6, align=center,
+              inner sep=0.5pt, minimum width=3.2cm},
+  good/.style={stepb, fill=softgreen, draw=green!45!black},
+  hold/.style={stepb, fill=softgray, draw=black!45},
+  arr/.style={-{Stealth[length=2mm]}, thick, draw=black!70},
+  lbl/.style={font=\scriptsize, fill=white, inner sep=1pt}]
+\node[stepb] (a) {Update label counts;\\validate distributions,\\remove inactive clients};
+\node[dec, below=of a] (b) {Empty\\cluster?};
+\node[dec, below=of b] (c) {Pending\\drift?};
+\node[stepb, below=of c] (d) {Impact per client: smoothed if\\$\ge 2W$ obs., else raw};
+\node[dec, below=of d] (e) {$I_{\text{group}}\ge\tau$?};
+\node[good, below=of e] (f) {FIELDING adaptation:\\migration, selective re-cluster};
+\node[good, right=0.35cm of b, minimum width=2.4cm] (r) {Structural\\repair};
+\node[hold, right=0.35cm of e, minimum width=2.4cm] (h) {Retain pending\\drift; recheck on\\fresh evaluation};
+\node[hold, right=0.35cm of c, minimum width=2.4cm] (n) {Continue\\training};
+\draw[arr] (a) -- (b);
+\draw[arr] (b) -- node[lbl, right]{no} (c);
+\draw[arr] (b) -- node[lbl, above]{yes} (r);
+\draw[arr] (c) -- node[lbl, right]{yes} (d);
+\draw[arr] (c) -- node[lbl, above]{no} (n);
+\draw[arr] (d) -- (e);
+\draw[arr] (e) -- node[lbl, right]{yes} (f);
+\draw[arr] (e) -- node[lbl, above]{no} (h);
+\draw[arr, dashed] (h.north) -- node[lbl, right]{next evaluation} (n.south);
+\end{tikzpicture}
+\caption{Adaptation decision flow at each adaptation boundary. If no drifted
+client has usable accuracy history, FIELDING's original behaviour is kept.}
+\label{fig:flow}
+\end{figure}
+
+\subsection{Control Algorithm}
+
+Algorithm~\ref{alg:gate} summarizes the controller executed at every
+adaptation boundary.
+
+\begin{algorithm}[t]
+\caption{Performance-aware adaptation gating}
+\label{alg:gate}
+\begin{algorithmic}[1]
+\small
+\REQUIRE pending drifted set $D$, histories $\{a_i\}$, threshold $\tau$, window $W$
+\STATE Update label counts and active membership
+\STATE Validate distributions; drop inactive clients from clusters and $D$
+\IF{some cluster is empty}
+  \STATE \textbf{run} structural repair (global re-clustering); \textbf{return}
+\ENDIF
+\IF{$D = \emptyset$} \STATE \textbf{return} \ENDIF
+\IF{signature$(D,\{a_i\})$ unchanged} \STATE \textbf{return} cached decision \ENDIF
+\STATE $H \leftarrow \{\, i \in D : |a_i| \ge 2 \,\}$
+\IF{$H=\emptyset$} \STATE \textbf{run} FIELDING adaptation; \textbf{return} \ENDIF
+\FORALL{$i \in H$}
+  \STATE $I_i \leftarrow$ \eqref{eq:smooth} if $|a_i| \ge 2W$ else \eqref{eq:raw}
+\ENDFOR
+\IF{$\operatorname{mean}_{i\in H} I_i \ge \tau$}
+  \STATE \textbf{run} FIELDING migration and global heterogeneity test
+\ELSE
+  \STATE keep $D$ pending for reconsideration
+\ENDIF
+\STATE Reconcile memberships and record decision telemetry
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Auxo Adapter}
+
+To examine the same controls under a different grouping mechanism, we
+integrated the upstream Auxo reward-table policy~\cite{liu2023auxo} into the
+FedScale runtime. The adapter flattens the last tenth of each update's weight
+difference, centers and normalizes it, and applies cosine-based reward-table
+processing. Candidate tables are computed on a copy and committed only when
+the gate permits and the proposed cohorts are non-empty; rejected batches are
+retained. While a single cohort exists, the adapter bypasses the gate so that
+initial cohort discovery is not blocked.
+
+%=====================================================================
+\section{Implementation}\label{sec:impl}
+%=====================================================================
+
+The system is implemented in Python with PyTorch, NumPy, SciPy and
+scikit-learn on the FedScale runtime~\cite{lai2022fedscale}.
+Table~\ref{tab:modules} lists the modified modules and Table~\ref{tab:params}
+the gate parameters.
+
+\begin{table}[t]
+\centering
+\caption{Implementation Modules}
+\label{tab:modules}
+\footnotesize
+\begin{tabular}{@{}p{2.85cm}p{5.25cm}@{}}
+\toprule
+\textbf{Module} & \textbf{Responsibility} \\
+\midrule
+\texttt{client\_\allowbreak manager.py} & Membership, pending drift, gate decision, distribution validation \\
+\texttt{client\_\allowbreak clustering.py} & Distribution clustering; explicit failure on invalid input \\
+\texttt{aggregator.py} & Scheduling, aggregation, per-round evaluation histories, telemetry \\
+\texttt{torch\_client.py} & Local training and evaluation \\
+\texttt{auxo/} & Auxo reward-table adapter and update capture \\
+\texttt{config\_parser.py} & Gate options with strict boolean parsing \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\caption{Gate Parameters}
+\label{tab:params}
+\footnotesize
+\begin{tabular}{@{}cp{3.3cm}cp{2.6cm}@{}}
+\toprule
+\textbf{Symbol} & \textbf{Configuration key} & \textbf{Value} & \textbf{Meaning} \\
+\midrule
+$\tau$ & \texttt{model\_impact\_\allowbreak threshold} & 0.05 & Five absolute percentage points \\
+$W$ & \texttt{model\_impact\_\allowbreak smoothing\_\allowbreak window} & 3 & Two windows of three observations \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Configuration correctness.} Gate switches are parsed with a strict
+boolean parser, so that a value written as \texttt{False} in a YAML profile
+disables the feature; Python's \texttt{bool("False")} evaluates to true.
+The client-sampling seed is propagated from the command line to the client
+manager so that multi-seed experiments sample different clients.
+
+\textbf{Verification.} Table~\ref{tab:tests} lists the regression suites. To
+avoid importing the full GPU runtime, the tests extract the relevant functions
+through Python's abstract syntax tree. All suites pass on the released
+revision.
+
+\begin{table}[t]
+\centering
+\caption{Regression Test Suites}
+\label{tab:tests}
+\small
+\begin{tabular}{@{}lcp{4.3cm}@{}}
+\toprule
+\textbf{Suite} & \textbf{Cases} & \textbf{Coverage} \\
+\midrule
+Gate & 5 & Fresh-observation reconsideration, caching, two windows, evaluation-only feedback, no-history fallback \\
+Active clients & 8 & Inactive pruning, membership reconciliation, malformed counts, failure propagation, singletons \\
+Auxo adapter & 4 & Splitting, rejection without table mutation, finite rewards, reference exclusion \\
+Tooling & 4 & Boolean parsing, sweep generation, log summarization \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fmow_stress_test.png}
+\caption{FMoW 500-round stress test of the ungated baseline (top-1 accuracy per
+cluster). The global reference (cluster~0) rises to $\approx$38\% while several
+specialized clusters decline.}
+\label{fig:stress}
+\end{figure}
+
+\begin{figure*}[!t]
+\centering
+\subfloat[Ungated FIELDING baseline]{\includegraphics[width=0.485\textwidth]{cityscapes_baseline.png}}\hfill
+\subfloat[Gated configuration (impact + smoothing)]{\includegraphics[width=0.485\textwidth]{cityscapes_smoothing.png}}
+\caption{Cityscapes macro cluster accuracy over 100 rounds. Both runs end at the same accuracy; the gated run performs no client migrations.}
+\label{fig:city}
+\end{figure*}
+
+%=====================================================================
+\section{Experimental Setup}
+%=====================================================================
+
+\textbf{Datasets.} FMoW~\cite{christie2018fmow} contains time-stamped
+satellite imagery for functional land-use recognition, partitioned
+geographically into clients with recorded sample-availability intervals.
+Cityscapes~\cite{cordts2016cityscapes} supplies urban scenes, from which the
+repository prepares object crops mapped to a six-class classification task
+(not the semantic-segmentation benchmark). Table~\ref{tab:data} gives the
+preprocessing.
+
+\begin{table}[t]
+\centering
+\caption{Datasets and Preprocessing}
+\label{tab:data}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+ & \textbf{FMoW} & \textbf{Cityscapes} \\
+\midrule
+Task & Land-use classes & Object-crop classes \\
+Output classes & 62 & 6 \\
+Input size & $224\times224$ & $128\times128$ \\
+Augmentation & \multicolumn{2}{c}{Random horizontal flip} \\
+Normalization & \multicolumn{2}{c}{Per-channel mean and standard deviation} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Model and training.} All experiments use ResNet-18~\cite{he2016resnet}
+with cross-entropy loss, SGD with momentum 0.9 and weight decay
+$5\times10^{-4}$, and the FedProx objective with $\mu = 0.1$:
+\begin{equation}
+F_i^{\text{prox}}(w) = F_i(w) + \frac{\mu}{2}\,\lVert w - w_k \rVert_2^2 .
+\end{equation}
+Table~\ref{tab:profiles} lists the run profiles. Random client selection is
+used, and accuracy is reported as the macro average over specialized clusters,
+excluding the global reference model:
+$\bar{A}_r = \frac{100}{|K_r|}\sum_{k \in K_r} A_{k,r}$.
+
+\begin{table}[t]
+\centering
+\caption{Run Profiles}
+\label{tab:profiles}
+\small
+\begin{tabular}{@{}lccc@{}}
+\toprule
+\textbf{Setting} & \textbf{FMoW} & \textbf{FMoW fast} & \textbf{Cityscapes} \\
+\midrule
+Rounds & 2001 & 500 & 101 \\
+Participants $N$ & 50 & 20 & 20 \\
+Local steps & 20 & 10 & 20 \\
+Learning rate & 0.05 & 0.05 & 0.001 \\
+Batch size & 20 & 20 & 20 \\
+Evaluation interval & 5 & 25 & 1 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Hardware.} Experiments ran on a server with one NVIDIA RTX 6000 Ada GPU
+(48\,GiB), 251\,GiB RAM and 20 logical CPU cores.
+
+%=====================================================================
+\section{Results}\label{sec:results}
+%=====================================================================
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{fmow_smoothing.png}
+\caption{FMoW per-cluster top-1 accuracy with the smoothed impact gate
+($W=3$). Several specialized clusters overtake the global reference
+(cluster~0).}
+\label{fig:fmow}
+\end{figure}
+
+\subsection{Motivation: Specialized Models Can Degrade}
+
+Fig.~\ref{fig:stress} shows a 500-round FMoW stress test of ungated FIELDING.
+The global reference model improves steadily to about 38\% top-1 accuracy,
+while several specialized clusters fall toward low accuracy. Frequent
+re-organization does not by itself keep specialized models healthy,
+which motivates conditioning adaptation on measured model performance.
+
+\subsection{Cityscapes: Same Accuracy, No Migration Churn}
+
+Table~\ref{tab:city} compares the ungated FIELDING baseline with the gated
+configuration (impact gate with smoothing, $\tau = 0.05$, $W = 3$) at the
+matched final round. Fig.~\ref{fig:city} shows both accuracy curves.
+
+\begin{table}[t]
+\centering
+\caption{Cityscapes: Baseline vs.\ Gated Configuration}
+\label{tab:city}
+\small
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Metric} & \textbf{Baseline} & \textbf{Gated (ours)} \\
+\midrule
+Last evaluated round & 100 & 100 \\
+Last macro accuracy (\%) & 71.11 & \textbf{71.12} \\
+Best macro accuracy (\%) & 75.84 & \textbf{76.29} \\
+Mean over evaluated rounds (\%) & \textbf{71.59} & 71.02 \\
+Specialized clusters at end & 5 & 3 \\
+Client drift notifications & 1{,}519 & 1{,}519 \\
+Client migration entries & 1{,}519 & \textbf{0} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Both runs experienced the same 1{,}519 drift notifications. The baseline
+responded with 1{,}519 client migration entries, whereas the gated run judged
+all seven of its group decisions to have insufficient model impact and
+performed no migrations. Despite this, final accuracy is unchanged
+(71.12\% versus 71.11\%) and the best accuracy is 0.45 points higher. The gated
+run also maintains fewer specialized models (3 versus 5). Its mean accuracy
+across rounds is 0.57 points lower, reflecting a different trajectory rather
+than a worse end point. In this workload most label changes did not harm the
+assigned models, so the gate removed the corresponding adaptation work without
+a loss in final accuracy.
+
+\subsection{FMoW: Smoothing Filters Transient Drops}
+
+Table~\ref{tab:fmow} reports the gate telemetry recorded for the FMoW run with
+smoothing ($W=3$). For every check, the raw single-step decision was logged as
+a counterfactual next to the smoothed decision that was actually applied.
+
+\begin{table}[t]
+\centering
+\caption{FMoW Gate Decisions with Smoothing ($W=3$, 249 checks)}
+\label{tab:fmow}
+\footnotesize
+\begin{tabular}{@{}lcc@{}}
+\toprule
+\textbf{Decision} & \textbf{Raw (counterfactual)} & \textbf{Smoothed (applied)} \\
+\midrule
+Approve adaptation & 52 (20.9\%) & 13 (5.2\%) \\
+Skip adaptation & 197 (79.1\%) & 236 (94.8\%) \\
+\midrule
+Changed by smoothing & \multicolumn{2}{c}{49 (44 approve$\to$skip, 5 skip$\to$approve)} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Smoothing changed 49 of 249 decisions. Of these, 44 raw approvals were
+single-step drops that did not persist across a window and were withheld,
+while 5 raw skips were approved because a sustained decline was hidden by a
+small final step, the case illustrated in Fig.~\ref{fig:example}. Smoothing
+therefore acts in both directions, reducing approvals by a factor of four
+rather than simply suppressing adaptation. Fig.~\ref{fig:fmow} shows the
+corresponding trajectory: several specialized clusters climb above the global
+reference model, reaching around 60\% top-1 accuracy by round 500.
+
+\subsection{Discussion}
+
+Across both datasets the gate behaves as designed: it withholds adaptation
+when drift does not hurt the assigned models (Cityscapes) and stabilizes the
+decision against transient fluctuations (FMoW), while the deferred-drift
+lifecycle ensures that a withheld decision is revisited once fresh evidence
+arrives. The gate is lightweight: for $n$ candidate clients it stores $O(nW)$
+accuracies and adds negligible computation next to local training and
+evaluation.
+
+%=====================================================================
+\section{Limitations and Future Work}
+%=====================================================================
+
+The reported comparisons are single runs, and the FMoW decision telemetry
+was recorded with the mid-semester implementation, before the
+reconsideration and deduplication fixes. The threshold $\tau = 0.05$ was chosen
+to exceed typical round-to-round evaluation noise, and $W = 3$ is the smallest
+window that dilutes one outlier to a third of its weight while requiring only
+six observations; neither was tuned. We release tooling for a matched
+Cityscapes sweep over $\tau \in \{0.02, 0.05, 0.10\}$ and $W \in \{2,3,5\}$
+with three seeds, which will quantify the accuracy--adaptation trade-off with
+uncertainty intervals. Further directions are tail-sensitive reductions that
+protect a single badly affected client within a group, an independent final
+test split separate from the evaluation stream used by the gate, and
+evaluation of the Auxo adapter in settings where cohorts split.
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+
+We presented a performance-aware adaptation gate for clustered federated
+learning under data drift. Built on FIELDING, it admits adaptation only when
+drifted clients' evaluation accuracy has declined by a meaningful margin,
+smooths this signal over adjacent windows, and manages deferred drift and
+client validity explicitly. On Cityscapes it matched the baseline's final
+accuracy while eliminating all 1{,}519 client migrations; on FMoW smoothing cut
+adaptation approvals from 52 to 13 by filtering transient drops. These results
+show that conditioning adaptation on measured model impact can remove
+unnecessary re-organization work without sacrificing accuracy.
+
+\section*{Acknowledgment}
+
+The authors thank Prof.\ Manish Kumar, Department of Information Technology,
+IIIT Allahabad, for his guidance, and the authors of FIELDING, FedScale and
+Auxo and the creators of the FMoW and Cityscapes datasets for making their
+resources available.
+
+\begin{thebibliography}{00}
+\bibitem{mcmahan2017} H. B. McMahan, E. Moore, D. Ramage, S. Hampson, and B. A. y Arcas, ``Communication-efficient learning of deep networks from decentralized data,'' in \textit{Proc. AISTATS}, PMLR, vol. 54, 2017, pp. 1273--1282.
+\bibitem{li2026fielding} M. Li, D. Avdiukhin, R. Shahout, N. Ivkin, V. Braverman, and M. Yu, ``FIELDING: Clustered federated learning with data drift,'' in \textit{Proc. AISTATS}, PMLR, vol. 300, 2026, pp. 811--819.
+\bibitem{li2020fedprox} T. Li, A. K. Sahu, M. Zaheer, M. Sanjabi, A. Talwalkar, and V. Smith, ``Federated optimization in heterogeneous networks,'' in \textit{Proc. MLSys}, vol. 2, 2020, pp. 429--450.
+\bibitem{liu2023auxo} J. Liu, F. Lai, Y. Dai, A. Akella, H. V. Madhyastha, and M. Chowdhury, ``Auxo: Efficient federated learning via scalable client clustering,'' in \textit{Proc. ACM SoCC}, 2023, pp. 125--141.
+\bibitem{duan2021flexcfl} M. Duan \textit{et al.}, ``Flexible clustered federated learning for client-level data distribution shift,'' arXiv:2108.09749, 2021.
+\bibitem{lai2022fedscale} F. Lai, Y. Dai, S. Singapuram, J. Liu, X. Zhu, H. Madhyastha, and M. Chowdhury, ``FedScale: Benchmarking model and system performance of federated learning at scale,'' in \textit{Proc. ICML}, PMLR, vol. 162, 2022, pp. 11814--11827.
+\bibitem{he2016resnet} K. He, X. Zhang, S. Ren, and J. Sun, ``Deep residual learning for image recognition,'' in \textit{Proc. CVPR}, 2016, pp. 770--778.
+\bibitem{christie2018fmow} G. Christie, N. Fendley, J. Wilson, and R. Mukherjee, ``Functional map of the world,'' in \textit{Proc. CVPR}, 2018, pp. 6172--6180.
+\bibitem{cordts2016cityscapes} M. Cordts \textit{et al.}, ``The Cityscapes dataset for semantic urban scene understanding,'' in \textit{Proc. CVPR}, 2016, pp. 3213--3223.
+\end{thebibliography}
+
+\end{document}
